@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: igyr-soc-cyber-center
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python app.py
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
+      - key: MAIN_SERVER_URL
+        value: "https://igyrmannagementplatform.vercel.app"
+      - key: SOC_ADMIN_USER
+        value: "igyr"
+      - key: SOC_ADMIN_PASS
+        sync: false
+      - key: SOC_SESSION_SECRET
+        generateValue: true
+      - key: DB_QUOTA_MB
+        value: "5120"

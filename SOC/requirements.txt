@@ -1,0 +1,4 @@
+# IGYR Cyber Operating Centre (SOC) Dependencies
+# Uses Python standard library + optional requests/urllib3
+requests>=2.31.0
+urllib3>=2.0.0

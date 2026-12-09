@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=5">
+  <title>IGYR SOC — Cyber Operating Centre</title>
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="icon" type="image/jpeg" href="igyr-logo.jpg">
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+  <script>
+    (function(){
+      try{
+        var t = localStorage.getItem('igyr_soc_theme') || 'dark';
+        document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
+      }catch(e){}
+    })();
+  </script>
+  <link rel="stylesheet" href="soc.css?v=1.3">
+</head>
+<body>
+  <!-- SOC Authentication Gate -->
+  <div id="socLoginView" class="soc-auth-wrap">
+    <button type="button" id="socThemeLoginBtn" class="theme-toggle-btn theme-floating" onclick="toggleSocTheme()">☀️ White Mode</button>
+    <div class="soc-auth-card">
+      <img src="igyr-logo.jpg" alt="IGYR Smart Platform Logo" class="soc-auth-logo">
+      <div class="soc-tag">CYBER OPERATING CENTRE</div>
+      <h1>IGYR SOC Terminal</h1>
+      <p class="soc-sub">Real-time Security Monitoring, Database Telemetry &amp; Portal Control</p>
+
+      <div class="soc-form">
+        <label>Operator ID</label>
+        <input id="socUid" type="text" value="igyr" placeholder="Operator User ID (igyr)" autocomplete="off">
+        <label>Security Key / Password</label>
+        <input id="socPw" type="password" placeholder="Enter Password">
+        <button id="socLoginBtn" onclick="socLogin()">Authenticate into SOC</button>
+        <div id="socLoginErr" class="soc-err"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SOC Command Dashboard -->
+  <div id="socAppView" class="soc-shell" style="display:none">
+    <header class="soc-topbar">
+      <div class="soc-brand">
+        <img src="igyr-logo.jpg" alt="IGYR Logo" class="soc-top-logo">
+        <span class="soc-pulse-dot" id="socPulseDot"></span>
+        <div>
+          <div class="soc-title">IGYR CYBER OPERATING CENTRE (SOC)</div>
+          <div class="soc-meta" id="socTargetLabel">Monitoring: --</div>
+        </div>
+      </div>
+      <div class="soc-top-actions">
+        <span id="socServerStatusPill" class="status-pill checking">Checking 1st Server...</span>
+        <span id="socDbEnginePill" class="status-pill neutral">DB: --</span>
+        <button type="button" id="socThemeTopBtn" class="theme-toggle-btn" onclick="toggleSocTheme()">☀️ White Mode</button>
+        <button type="button" class="btn-ghost" onclick="refreshOverview(true)">↻ Sync Now</button>
+        <button type="button" class="btn-danger-sm" onclick="socLogout()">Logout</button>
+      </div>
+    </header>
+
+    <main class="soc-main">
+      <!-- KPI Overview Row -->
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">1st Server Status &amp; Latency</div>
+          <div class="kpi-val" id="kpiServerState">--</div>
+          <div class="kpi-sub" id="kpiServerMeta">Waiting for health ping...</div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-label">Turso Total &amp; Used Database (5 GB)</div>
+          <div class="kpi-val" id="kpiDbUsed">--</div>
+          <div class="progress-track"><div class="progress-fill" id="kpiDbBar" style="width:0%"></div></div>
+          <div class="kpi-sub" id="kpiDbMeta">-- / 5 GB (5120 MB) • -- rows</div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-label">Institutes &amp; Active Footprint</div>
+          <div class="kpi-val" id="kpiInstCount">--</div>
+          <div class="kpi-sub" id="kpiFootprintMeta">-- students • -- faculty</div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-label">Security Posture Score</div>
+          <div class="kpi-val" id="kpiSecScore">--%</div>
+          <div class="kpi-sub" id="kpiSecMeta">-- locked IPs • -- active OTPs</div>
+        </div>
+      </section>
+
+      <!-- Live Controls Deck: Maintenance ON/OFF & Forgot Password ON/OFF -->
+      <section class="controls-grid">
+        <div class="panel-card control-card">
+          <div class="panel-head">
+            <div>
+              <h3>🚧 Main Public Page Maintenance</h3>
+              <p class="panel-desc">Switch the main login portal into Maintenance Mode ON or OFF in real time.</p>
+            </div>
+            <button type="button" id="maintToggleBtn" class="switch-btn off" onclick="toggleMaintenance()">OFF</button>
+          </div>
+          <div class="control-body">
+            <label class="field-lbl">Public Maintenance Notice Message</label>
+            <div class="inline-row">
+              <input id="maintMsgInput" type="text" placeholder="We are performing scheduled maintenance...">
+              <button type="button" class="btn-primary" onclick="saveMaintenanceMsg()">Update Message</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-card control-card">
+          <div class="panel-head">
+            <div>
+              <h3>🔐 Forgot Password (OTP Portal)</h3>
+              <p class="panel-desc">Enable or disable Forgot Password link &amp; OTP verification endpoints on the 1st server.</p>
+            </div>
+            <button type="button" id="fpToggleBtn" class="switch-btn on" onclick="toggleForgotPassword()">ON</button>
+          </div>
+          <div class="control-body">
+            <label class="field-lbl">Monitored 1st Server URL Target</label>
+            <div class="inline-row">
+              <input id="targetUrlInput" type="url" placeholder="https://igyrmannagementplatform.vercel.app">
+              <button type="button" class="btn-primary" onclick="updateTargetUrl()">Set Target</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Institute-Wise Database Usage -->
+      <section class="panel-card">
+        <div class="panel-head">
+          <div>
+            <h3>🏛️ Institute-Wise Database Usage</h3>
+            <p class="panel-desc">Storage consumption, student photos, study materials, and record counts per institute.</p>
+          </div>
+          <input id="instFilterInput" class="search-inp" type="text" placeholder="Filter institute..." oninput="renderInstituteTable()">
+        </div>
+        <div class="table-wrap">
+          <table class="soc-table">
+            <thead>
+              <tr>
+                <th>Institute</th>
+                <th>Students (Photos)</th>
+                <th>Faculty</th>
+                <th>Classes / Subjects</th>
+                <th>Attendance</th>
+                <th>Payments &amp; Bills</th>
+                <th>Materials (Files)</th>
+                <th>Total Records</th>
+                <th>DB Used</th>
+                <th>Share %</th>
+              </tr>
+            </thead>
+            <tbody id="instUsageBody">
+              <tr><td colspan="10" class="muted-cell">Loading institute database telemetry...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Database Tables Breakdown + Security Checklist -->
+      <section class="split-grid">
+        <div class="panel-card">
+          <div class="panel-head">
+            <div>
+              <h3>🗄️ Total Database Breakdown by Table</h3>
+              <p class="panel-desc">Exact row count and payload storage across every database table.</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="soc-table">
+              <thead>
+                <tr>
+                  <th>Table</th>
+                  <th>Rows</th>
+                  <th>Size Used</th>
+                  <th>Avg / Row</th>
+                </tr>
+              </thead>
+              <tbody id="tablesBreakdownBody">
+                <tr><td colspan="4" class="muted-cell">Loading tables...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-head">
+            <div>
+              <h3>🛡️ 1st Server Security System Audit</h3>
+              <p class="panel-desc">Encryption, rate-limiting, headers, and transport verification checks.</p>
+            </div>
+          </div>
+          <div id="securityChecksList" class="checks-list"></div>
+          <div id="passwordAuditSummary" class="pw-audit-box"></div>
+        </div>
+      </section>
+
+      <!-- Threat Mitigation & Live Security Event Feed -->
+      <section class="split-grid">
+        <div class="panel-card">
+          <div class="panel-head">
+            <div>
+              <h3>🚫 Rate-Limit Lockouts &amp; IP Firewall</h3>
+              <p class="panel-desc">Active 3-attempt lockouts from 1st server &amp; SOC IP blocklist.</p>
+            </div>
+          </div>
+          <div class="inline-row" style="margin-bottom:14px">
+            <input id="blockIpInput" type="text" placeholder="Enter IP address to block e.g. 203.0.113.10">
+            <button type="button" class="btn-danger" onclick="blockIp()">Block IP</button>
+          </div>
+          <div class="sub-head">Active Rate-Limit Lockouts (1st Server)</div>
+          <div id="activeLocksList" class="chip-list"></div>
+          <div class="sub-head" style="margin-top:14px">SOC Blocked IPs</div>
+          <div id="blockedIpsList" class="chip-list"></div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-head">
+            <div>
+              <h3>📡 Live Security Event Logs</h3>
+              <p class="panel-desc">Authentication events, rate-limit lockouts, OTP activity, and SOC actions.</p>
+            </div>
+            <button type="button" class="btn-ghost" onclick="clearLogs()">Clear Logs</button>
+          </div>
+          <div class="table-wrap logs-scroll">
+            <table class="soc-table">
+              <thead>
+                <tr>
+                  <th>Time (UTC)</th>
+                  <th>Severity</th>
+                  <th>Event</th>
+                  <th>IP</th>
+                  <th>User</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="securityLogsBody">
+                <tr><td colspan="6" class="muted-cell">Loading security logs...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="socToast" class="soc-toast"></div>
+  <script src="soc.js?v=1.2"></script>
+</body>
+</html>
