@@ -15,7 +15,7 @@
       }catch(e){}
     })();
   </script>
-  <link rel="stylesheet" href="soc.css?v=1.3">
+  <link rel="stylesheet" href="soc.css?v=1.4">
 </head>
 <body>
   <!-- SOC Authentication Gate -->
@@ -100,8 +100,28 @@
           <div class="control-body">
             <label class="field-lbl">Public Maintenance Notice Message</label>
             <div class="inline-row">
-              <input id="maintMsgInput" type="text" placeholder="We are performing scheduled maintenance...">
+              <input id="maintMsgInput" type="text" placeholder="IGYR Smart Management System is undergoing scheduled updates...">
               <button type="button" class="btn-primary" onclick="saveMaintenanceMsg()">Update Message</button>
+            </div>
+            <div class="prog-control-box">
+              <div class="prog-header-row">
+                <label class="field-lbl" style="margin-bottom:0">System Upgrade Progress % (Live on Maintenance Page)</label>
+                <span id="maintProgBadge" class="prog-badge">0%</span>
+              </div>
+              <div class="prog-row">
+                <input id="maintProgRange" type="range" min="0" max="100" step="1" value="0" oninput="syncMaintProgUI(this.value)">
+                <input id="maintProgInput" type="number" min="0" max="100" value="0" class="prog-num-inp" oninput="syncMaintProgUI(this.value)">
+                <button type="button" class="btn-primary" onclick="saveMaintenanceProgress()">Update %</button>
+              </div>
+              <div class="prog-presets">
+                <span class="text-muted" style="font-size:11px;font-weight:600">Quick Set:</span>
+                <button type="button" class="prog-chip-btn" onclick="setMaintenancePreset(15)">15%</button>
+                <button type="button" class="prog-chip-btn" onclick="setMaintenancePreset(35)">35%</button>
+                <button type="button" class="prog-chip-btn" onclick="setMaintenancePreset(50)">50%</button>
+                <button type="button" class="prog-chip-btn" onclick="setMaintenancePreset(75)">75%</button>
+                <button type="button" class="prog-chip-btn" onclick="setMaintenancePreset(90)">90%</button>
+                <button type="button" class="prog-chip-btn" onclick="setMaintenancePreset(100)">100%</button>
+              </div>
             </div>
           </div>
         </div>
@@ -244,6 +264,6 @@
   </div>
 
   <div id="socToast" class="soc-toast"></div>
-  <script src="soc.js?v=1.2"></script>
+  <script src="soc.js?v=1.5"></script>
 </body>
 </html>

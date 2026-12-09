@@ -6,6 +6,8 @@
   let socToken = sessionStorage.getItem(TOKEN_KEY) || '';
   let latestData = null;
   let pollTimer = null;
+  let maintMsgDirty = false;
+  let maintProgDirty = false;
 
   function applyTheme(theme) {
     const clean = theme === 'light' ? 'light' : 'dark';
@@ -174,8 +176,14 @@
     maintBtn.textContent = maintOn ? 'ON (LOCKED)' : 'OFF (LIVE)';
     maintBtn.className = 'switch-btn ' + (maintOn ? 'maint-on' : 'off');
     const maintInp = document.getElementById('maintMsgInput');
-    if (document.activeElement !== maintInp) {
+    if (maintInp && document.activeElement !== maintInp && !maintMsgDirty) {
       maintInp.value = ctrl.maintenance_message || '';
+    }
+    const progVal = Math.max(0, Math.min(100, parseInt(ctrl.maintenance_progress || 0, 10) || 0));
+    const progRange = document.getElementById('maintProgRange');
+    const progInp = document.getElementById('maintProgInput');
+    if (document.activeElement !== progRange && document.activeElement !== progInp && !maintProgDirty) {
+      syncMaintProgUI(progVal, false);
     }
 
     const fpBtn = document.getElementById('fpToggleBtn');
@@ -300,15 +308,32 @@
     }
   }
 
+  function syncMaintProgUI(val, fromUser = true) {
+    if (fromUser) maintProgDirty = true;
+    let n = parseInt(val, 10);
+    if (isNaN(n)) n = 0;
+    n = Math.max(0, Math.min(100, n));
+    const rng = document.getElementById('maintProgRange');
+    const inp = document.getElementById('maintProgInput');
+    const bdg = document.getElementById('maintProgBadge');
+    if (rng && document.activeElement !== rng) rng.value = n;
+    if (inp && document.activeElement !== inp) inp.value = n;
+    if (bdg) bdg.textContent = `${n}%`;
+    return n;
+  }
+
   async function toggleMaintenance() {
     if (!latestData) return;
     const nextState = !latestData.controls.maintenance_mode;
     const message = document.getElementById('maintMsgInput').value.trim();
+    const progress = syncMaintProgUI(document.getElementById('maintProgInput').value, false);
     const { res, data } = await api('/api/soc/controls/maintenance', {
       method: 'POST',
-      body: JSON.stringify({ enabled: nextState, message })
+      body: JSON.stringify({ enabled: nextState, message, progress })
     });
     if (res.ok && data.ok) {
+      maintMsgDirty = false;
+      maintProgDirty = false;
       showToast(`Maintenance Mode turned ${nextState ? 'ON' : 'OFF'}`);
       refreshOverview(false);
     }
@@ -317,14 +342,39 @@
   async function saveMaintenanceMsg() {
     if (!latestData) return;
     const message = document.getElementById('maintMsgInput').value.trim();
+    const progress = syncMaintProgUI(document.getElementById('maintProgInput').value, false);
     const { res, data } = await api('/api/soc/controls/maintenance', {
       method: 'POST',
-      body: JSON.stringify({ enabled: !!latestData.controls.maintenance_mode, message })
+      body: JSON.stringify({ enabled: !!latestData.controls.maintenance_mode, message, progress })
     });
     if (res.ok && data.ok) {
+      maintMsgDirty = false;
+      maintProgDirty = false;
       showToast('Maintenance message updated');
       refreshOverview(false);
     }
+  }
+
+  async function saveMaintenanceProgress(explicitVal) {
+    if (!latestData) return;
+    const raw = explicitVal !== undefined ? explicitVal : document.getElementById('maintProgInput').value;
+    const progress = syncMaintProgUI(raw, false);
+    const message = document.getElementById('maintMsgInput').value.trim();
+    const { res, data } = await api('/api/soc/controls/maintenance', {
+      method: 'POST',
+      body: JSON.stringify({ enabled: !!latestData.controls.maintenance_mode, message, progress })
+    });
+    if (res.ok && data.ok) {
+      maintMsgDirty = false;
+      maintProgDirty = false;
+      showToast(`System update progress set to ${progress}%`);
+      refreshOverview(false);
+    }
+  }
+
+  function setMaintenancePreset(val) {
+    syncMaintProgUI(val);
+    saveMaintenanceProgress(val);
   }
 
   async function toggleForgotPassword() {
@@ -412,12 +462,19 @@
   document.getElementById('socPw').addEventListener('keydown', e => {
     if (e.key === 'Enter') socLogin();
   });
+  const maintMsgInpEl = document.getElementById('maintMsgInput');
+  if (maintMsgInpEl) {
+    maintMsgInpEl.addEventListener('input', () => { maintMsgDirty = true; });
+  }
 
   window.socLogin = socLogin;
   window.socLogout = socLogout;
   window.refreshOverview = refreshOverview;
   window.toggleMaintenance = toggleMaintenance;
   window.saveMaintenanceMsg = saveMaintenanceMsg;
+  window.syncMaintProgUI = syncMaintProgUI;
+  window.saveMaintenanceProgress = saveMaintenanceProgress;
+  window.setMaintenancePreset = setMaintenancePreset;
   window.toggleForgotPassword = toggleForgotPassword;
   window.updateTargetUrl = updateTargetUrl;
   window.blockIp = blockIp;

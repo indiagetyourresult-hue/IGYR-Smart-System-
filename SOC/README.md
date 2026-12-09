@@ -26,6 +26,11 @@ Open: `http://localhost:5700`
 4. Set **Build Command**: `pip install -r requirements.txt`
 5. Set **Start Command**: `python app.py`
 6. Set **Health Check Path**: `/health`
+   - Monitoring / Uptime Endpoints (`GET` and `HEAD`):
+     - `https://igyr-smart-system.onrender.com/health`
+     - `https://igyr-smart-system.onrender.com/api/health`
+     - `https://igyr-smart-system.onrender.com/healthz`
+     - `https://igyr-smart-system.onrender.com/ping`
 7. Add Environment Variables in Render Dashboard:
    - `TURSO_DATABASE_URL` — Your Turso database URL
    - `TURSO_AUTH_TOKEN` — Your Turso auth token

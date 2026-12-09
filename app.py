@@ -25,11 +25,14 @@ from soc_config import (
     MAIN_SERVER_URL,
     PORT,
     SOC_ADMIN_USER,
+    SOC_PUBLIC_URL,
     SOC_SESSION_SECRET,
 )
 
 PUBLIC_DIR = BASE_DIR / "public"
 ACTIVE_MAIN_URL = MAIN_SERVER_URL
+SOC_START_TIME = time.time()
+HEALTH_ROUTES = {"/health", "/api/health", "/healthz", "/ping"}
 
 # SOC login brute-force protection (3 fails -> 180s lock)
 SOC_LOGIN_LOCK = threading.Lock()
@@ -177,19 +180,77 @@ class SocRequestHandler(SimpleHTTPRequestHandler):
             return False
         return True
 
+    def _build_health_payload(self) -> tuple[dict, int]:
+        t0 = time.time()
+        db_ok = False
+        db_err = ""
+        try:
+            res = soc_db.query("SELECT 1 as ping;")
+            db_ok = bool(res and res[0].get("ping") == 1)
+        except Exception as e:
+            db_err = str(e)
+        db_latency = round((time.time() - t0) * 1000, 1)
+
+        try:
+            ctrls = soc_db.get_controls()
+        except Exception:
+            ctrls = {}
+
+        engine_name = "Local SQLite (Offline-ready)" if getattr(soc_db, "_USE_LOCAL_SQLITE", False) else "Turso (libsql)"
+        payload = {
+            "ok": db_ok,
+            "status": "online" if db_ok else "degraded",
+            "service": "IGYR-SOC",
+            "soc_url": SOC_PUBLIC_URL,
+            "main_target": ACTIVE_MAIN_URL,
+            "database": {
+                "status": "connected" if db_ok else "error",
+                "engine": engine_name,
+                "latency_ms": db_latency,
+            },
+            "controls": {
+                "maintenance_mode": bool(ctrls.get("maintenance_mode", False)),
+                "maintenance_progress": int(ctrls.get("maintenance_progress", 0) or 0),
+                "forgot_password_enabled": bool(ctrls.get("forgot_password_enabled", True)),
+            },
+            "uptime_seconds": int(time.time() - SOC_START_TIME),
+            "timestamp": int(time.time()),
+        }
+        if db_err:
+            payload["database"]["error"] = db_err
+        return payload, (HTTPStatus.OK if db_ok else HTTPStatus.SERVICE_UNAVAILABLE)
+
     def do_OPTIONS(self):
         self.send_response(HTTPStatus.NO_CONTENT)
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, X-SOC-Token")
         self.end_headers()
+
+    def do_HEAD(self):
+        parsed = urlparse(self.path)
+        path = parsed.path.rstrip("/") or "/"
+        if path in HEALTH_ROUTES:
+            payload, status = self._build_health_payload()
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self.send_header("Pragma", "no-cache")
+            self.send_header("Expires", "0")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            return
+        super().do_HEAD()
 
     def do_GET(self):
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/") or "/"
 
-        if path == "/health":
-            self._send_json({"status": "online", "service": "IGYR-SOC", "main_target": ACTIVE_MAIN_URL})
+        if path in HEALTH_ROUTES:
+            payload, status = self._build_health_payload()
+            self._send_json(payload, status=status)
             return
 
         if path == "/api/soc/overview":
@@ -286,7 +347,8 @@ class SocRequestHandler(SimpleHTTPRequestHandler):
         if path == "/api/soc/controls/maintenance":
             enabled = bool(body.get("enabled", False))
             message = str(body.get("message", "") or "")
-            controls = soc_db.set_maintenance(enabled, message, actor_ip=client_ip)
+            progress = body.get("progress")
+            controls = soc_db.set_maintenance(enabled, message, progress=progress, actor_ip=client_ip)
             self._send_json({"ok": True, "controls": controls})
             return
 

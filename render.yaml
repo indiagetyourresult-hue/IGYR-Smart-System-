@@ -15,6 +15,8 @@ services:
         sync: false
       - key: MAIN_SERVER_URL
         value: "https://igyrmannagementplatform.vercel.app"
+      - key: SOC_PUBLIC_URL
+        value: "https://igyr-smart-system.onrender.com"
       - key: SOC_ADMIN_USER
         value: "igyr"
       - key: SOC_ADMIN_PASS

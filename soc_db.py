@@ -276,7 +276,7 @@ def log_event(event_type: str, severity: str = "INFO", ip: str = "", user_id: st
 
 def get_controls() -> Dict[str, Any]:
     rows = query(
-        "SELECT key, value FROM system_config WHERE key IN ('maintenance_mode', 'maintenance_message', 'forgot_password_enabled', 'blocked_ips');"
+        "SELECT key, value FROM system_config WHERE key IN ('maintenance_mode', 'maintenance_message', 'maintenance_progress', 'forgot_password_enabled', 'blocked_ips');"
     )
     cfg = {r["key"]: (r.get("value") or "") for r in rows}
     try:
@@ -285,15 +285,20 @@ def get_controls() -> Dict[str, Any]:
             blocked = []
     except Exception:
         blocked = []
+    try:
+        prog = max(0, min(100, int(float(str(cfg.get("maintenance_progress", "0") or "0").strip()))))
+    except Exception:
+        prog = 0
     return {
         "maintenance_mode": str(cfg.get("maintenance_mode", "0")).strip() == "1",
         "maintenance_message": cfg.get("maintenance_message") or "We are currently performing scheduled maintenance. Please check back shortly.",
+        "maintenance_progress": prog,
         "forgot_password_enabled": str(cfg.get("forgot_password_enabled", "1")).strip() != "0",
         "blocked_ips": [str(ip).strip() for ip in blocked if str(ip).strip()],
     }
 
 
-def set_maintenance(enabled: bool, message: str = "", actor_ip: str = "") -> Dict[str, Any]:
+def set_maintenance(enabled: bool, message: str = "", progress: Any = None, actor_ip: str = "") -> Dict[str, Any]:
     stmts = [
         (
             "INSERT INTO system_config (key, value) VALUES ('maintenance_mode', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value;",
@@ -307,10 +312,23 @@ def set_maintenance(enabled: bool, message: str = "", actor_ip: str = "") -> Dic
                 [message.strip()],
             )
         )
+    prog_note = ""
+    if progress is not None and str(progress).strip() != "":
+        try:
+            prog_val = max(0, min(100, int(float(str(progress).strip()))))
+            stmts.append(
+                (
+                    "INSERT INTO system_config (key, value) VALUES ('maintenance_progress', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value;",
+                    [str(prog_val)],
+                )
+            )
+            prog_note = f" ({prog_val}%)"
+        except Exception:
+            pass
     reqs = [{"type": "execute", "stmt": {"sql": s, "args": [_format_arg(a) for a in args]}} for s, args in stmts] + [{"type": "close"}]
     execute_pipeline(reqs)
     state_label = "ENABLED" if enabled else "DISABLED"
-    log_event("MAINTENANCE_TOGGLED", "HIGH" if enabled else "INFO", actor_ip, "SOC", f"Main Public Page Maintenance {state_label}")
+    log_event("MAINTENANCE_TOGGLED", "HIGH" if enabled else "INFO", actor_ip, "SOC", f"Main Public Page Maintenance {state_label}{prog_note}")
     return get_controls()
 
 

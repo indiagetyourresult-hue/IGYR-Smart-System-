@@ -40,6 +40,7 @@ DEFAULT_MAIN_URL = (
     else "http://localhost:5500"
 )
 MAIN_SERVER_URL = os.environ.get("MAIN_SERVER_URL", DEFAULT_MAIN_URL).rstrip("/")
+SOC_PUBLIC_URL = os.environ.get("SOC_PUBLIC_URL", "https://igyr-smart-system.onrender.com").rstrip("/")
 
 # SOC Operator User ID defaults to 'igyr'; password MUST be supplied via SOC_ADMIN_PASS env var (never stored in code)
 SOC_ADMIN_USER = os.environ.get("SOC_ADMIN_USER", "igyr")
