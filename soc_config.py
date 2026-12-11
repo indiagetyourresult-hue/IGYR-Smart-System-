@@ -47,6 +47,10 @@ SOC_ADMIN_USER = os.environ.get("SOC_ADMIN_USER", "igyr")
 SOC_ADMIN_PASS = os.environ.get("SOC_ADMIN_PASS", "")
 SOC_SESSION_SECRET = os.environ.get("SOC_SESSION_SECRET", "") or secrets.token_hex(32)
 
+# Super Admin Portal credentials (saved in Render Environment Variables; never stored in code)
+SUPER_ADMIN_USER = os.environ.get("SUPER_ADMIN_USER", SOC_ADMIN_USER or "igyr")
+SUPER_ADMIN_PASS = os.environ.get("SUPER_ADMIN_PASS", "")
+
 # Turso database storage quota set to 5 GB (5120 MB)
 DB_QUOTA_MB = float(os.environ.get("DB_QUOTA_MB", "5120"))
 LOCAL_SQLITE_PATH = PARENT_DIR / "local_db.sqlite"

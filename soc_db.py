@@ -6,6 +6,7 @@ Connects to shared Turso Cloud DB (with local SQLite fallback for offline localh
 import hashlib
 import hmac
 import json
+import secrets
 import sqlite3
 import ssl
 import threading
@@ -21,6 +22,8 @@ from soc_config import (
     LOCAL_SQLITE_PATH,
     SOC_ADMIN_PASS,
     SOC_ADMIN_USER,
+    SUPER_ADMIN_PASS,
+    SUPER_ADMIN_USER,
     TURSO_AUTH_TOKEN,
     TURSO_HTTP_URL,
 )
@@ -40,8 +43,13 @@ def _get_local_conn() -> sqlite3.Connection:
     global _LOCAL_CONN
     if _LOCAL_CONN is None:
         db_path = _get_sqlite_path()
-        _LOCAL_CONN = sqlite3.connect(str(db_path), check_same_thread=False)
+        _LOCAL_CONN = sqlite3.connect(str(db_path), timeout=20.0, check_same_thread=False)
         _LOCAL_CONN.row_factory = sqlite3.Row
+        try:
+            _LOCAL_CONN.execute("PRAGMA journal_mode=WAL;")
+            _LOCAL_CONN.execute("PRAGMA busy_timeout=15000;")
+        except Exception:
+            pass
     return _LOCAL_CONN
 
 
@@ -135,6 +143,7 @@ def _execute_sqlite_pipeline(requests_list: List[Dict[str, Any]]) -> Dict[str, A
                         results.append({"type": "error", "error": str(e)})
                 elif req.get("type") == "close":
                     conn.commit()
+            conn.commit()
             return {"results": results}
         except Exception:
             conn.rollback()
@@ -261,6 +270,75 @@ def verify_soc_operator(uid: str, pw: str) -> bool:
     except Exception:
         pass
     return False
+
+
+def verify_super_admin(uid: str, pw: str) -> Optional[Dict[str, Any]]:
+    """Verify Super Admin credentials for SOC -> Admin Login flow.
+    Uses Render env vars (SUPER_ADMIN_USER / SUPER_ADMIN_PASS) when configured,
+    or falls back locally to PBKDF2-SHA256 verification against users (role='admin')."""
+    clean_uid = (uid or "").strip()
+    clean_pw = (pw or "").strip()
+    if not clean_uid or not clean_pw:
+        return None
+    if not hmac.compare_digest(clean_uid.lower(), SUPER_ADMIN_USER.lower()):
+        return None
+
+    matched = False
+    admin_row: Optional[Dict[str, Any]] = None
+    try:
+        rows = query("SELECT id, pw, role, name, inst FROM users WHERE LOWER(id) = LOWER(?) AND role = 'admin';", [clean_uid])
+        if rows:
+            admin_row = rows[0]
+    except Exception:
+        admin_row = None
+
+    if SUPER_ADMIN_PASS:
+        matched = hmac.compare_digest(clean_pw, SUPER_ADMIN_PASS)
+    elif admin_row:
+        matched = _verify_pbkdf2(str(admin_row.get("pw") or ""), clean_pw)
+
+    if not matched:
+        return None
+    return {
+        "id": (admin_row.get("id") if admin_row else None) or SUPER_ADMIN_USER,
+        "role": "admin",
+        "name": (admin_row.get("name") if admin_row else None) or "Super Admin",
+        "inst": (admin_row.get("inst") if admin_row else None) or "",
+    }
+
+
+def create_admin_handoff_ticket(user_obj: Dict[str, Any], actor_ip: str = "", ttl_seconds: int = 90) -> str:
+    """Create a short-lived, single-use handoff ticket in shared Turso/SQLite for opening the Super Admin Dashboard."""
+    ensure_soc_tables()
+    raw_ticket = secrets.token_urlsafe(32)
+    ticket_hash = hashlib.sha256(raw_ticket.encode("utf-8")).hexdigest()
+    key = f"soc_admin_ticket_{ticket_hash}"
+    now_ts = int(time.time())
+    payload = json.dumps({
+        "user": user_obj,
+        "exp": now_ts + max(30, int(ttl_seconds)),
+        "ip": str(actor_ip or ""),
+    })
+
+    # Prune expired handoff tickets cleanly before inserting the new one
+    try:
+        existing = query("SELECT key, value FROM system_config WHERE key LIKE 'soc_admin_ticket_%';")
+        for row in existing:
+            try:
+                parsed = json.loads(row.get("value") or "{}")
+                if int(parsed.get("exp", 0)) < now_ts:
+                    execute("DELETE FROM system_config WHERE key = ?;", [row["key"]])
+            except Exception:
+                execute("DELETE FROM system_config WHERE key = ?;", [row["key"]])
+    except Exception:
+        pass
+
+    execute(
+        "INSERT INTO system_config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value;",
+        [key, payload],
+    )
+    log_event("SUPER_ADMIN_SOC_LOGIN", "INFO", actor_ip, user_obj.get("id", "igyr"), "Super Admin authenticated via SOC Admin Login")
+    return raw_ticket
 
 
 def log_event(event_type: str, severity: str = "INFO", ip: str = "", user_id: str = "", details: str = "") -> None:

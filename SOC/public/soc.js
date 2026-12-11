@@ -459,9 +459,70 @@
     }
   }
 
+  function openAdminLoginModal() {
+    const m = document.getElementById('adminLoginModal');
+    const err = document.getElementById('saLoginErr');
+    const pw = document.getElementById('saPw');
+    const fb = document.getElementById('saFallbackWrap');
+    if (err) err.textContent = '';
+    if (pw) pw.value = '';
+    if (fb) { fb.style.display = 'none'; fb.innerHTML = ''; }
+    if (m) m.style.display = 'flex';
+    setTimeout(() => { if (pw) pw.focus(); }, 60);
+  }
+
+  function closeAdminLoginModal() {
+    const m = document.getElementById('adminLoginModal');
+    if (m) m.style.display = 'none';
+  }
+
+  async function submitAdminPortalLogin() {
+    const uid = (document.getElementById('saUid').value || '').trim();
+    const pw = (document.getElementById('saPw').value || '').trim();
+    const err = document.getElementById('saLoginErr');
+    const btn = document.getElementById('saSubmitBtn');
+    const fb = document.getElementById('saFallbackWrap');
+    if (!uid || !pw) {
+      err.textContent = 'Enter Super Admin User ID and Password.';
+      return;
+    }
+    err.textContent = '';
+    if (fb) { fb.style.display = 'none'; fb.innerHTML = ''; }
+    btn.disabled = true;
+    btn.textContent = 'Authenticating...';
+    try {
+      const { res, data } = await api('/api/soc/admin-login', {
+        method: 'POST',
+        body: JSON.stringify({ uid, pw })
+      });
+      if (res.ok && data.ok && data.redirect_url) {
+        document.getElementById('saPw').value = '';
+        showToast('Super Admin authenticated. Opening portal...');
+        closeAdminLoginModal();
+        const tab = window.open(data.redirect_url, '_blank');
+        if (!tab) {
+          window.location.href = data.redirect_url;
+        }
+      } else {
+        err.textContent = data.error || 'Invalid Super Admin User ID or Password.';
+      }
+    } catch (e) {
+      err.textContent = 'Connection error: ' + e.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Open Super Admin Portal \u2192';
+    }
+  }
+
   document.getElementById('socPw').addEventListener('keydown', e => {
     if (e.key === 'Enter') socLogin();
   });
+  const saPwEl = document.getElementById('saPw');
+  if (saPwEl) {
+    saPwEl.addEventListener('keydown', e => {
+      if (e.key === 'Enter') submitAdminPortalLogin();
+    });
+  }
   const maintMsgInpEl = document.getElementById('maintMsgInput');
   if (maintMsgInpEl) {
     maintMsgInpEl.addEventListener('input', () => { maintMsgDirty = true; });
@@ -481,6 +542,9 @@
   window.unblockIp = unblockIp;
   window.unlockRateLimit = unlockRateLimit;
   window.clearLogs = clearLogs;
+  window.openAdminLoginModal = openAdminLoginModal;
+  window.closeAdminLoginModal = closeAdminLoginModal;
+  window.submitAdminPortalLogin = submitAdminPortalLogin;
   window.renderInstituteTable = renderInstituteTable;
   window.toggleSocTheme = toggleSocTheme;
 

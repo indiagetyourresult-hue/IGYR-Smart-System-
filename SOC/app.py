@@ -34,9 +34,10 @@ ACTIVE_MAIN_URL = MAIN_SERVER_URL
 SOC_START_TIME = time.time()
 HEALTH_ROUTES = {"/health", "/api/health", "/healthz", "/ping"}
 
-# SOC login brute-force protection (3 fails -> 180s lock)
+# SOC login & Super Admin login brute-force protection (3 fails -> 180s lock)
 SOC_LOGIN_LOCK = threading.Lock()
 SOC_RATE_LIMIT = {}
+ADMIN_RATE_LIMIT = {}
 SOC_MAX_FAILS = 3
 SOC_LOCK_SECONDS = 180
 
@@ -342,6 +343,41 @@ class SocRequestHandler(SimpleHTTPRequestHandler):
             return
 
         if not self._require_auth():
+            return
+
+        if path == "/api/soc/admin-login":
+            now = time.time()
+            with SOC_LOGIN_LOCK:
+                entry = ADMIN_RATE_LIMIT.setdefault(client_ip, {"fails": 0, "locked_until": 0.0})
+                if entry["locked_until"] > now:
+                    rem = max(1, int(math.ceil(entry["locked_until"] - now)))
+                    self._send_json({"ok": False, "locked": True, "retry_after": rem, "error": f"Admin login locked. Try again in {rem}s."}, status=HTTPStatus.TOO_MANY_REQUESTS)
+                    return
+                if entry["locked_until"] > 0:
+                    entry["locked_until"] = 0.0
+                    entry["fails"] = 0
+
+            uid = str(body.get("uid", "") or "").strip()
+            pw = str(body.get("pw", "") or "").strip()
+            admin_user = soc_db.verify_super_admin(uid, pw)
+            if admin_user:
+                with SOC_LOGIN_LOCK:
+                    ADMIN_RATE_LIMIT.pop(client_ip, None)
+                ticket = soc_db.create_admin_handoff_ticket(admin_user, actor_ip=client_ip, ttl_seconds=90)
+                redirect_url = f"{ACTIVE_MAIN_URL.rstrip('/')}/dashboard?soc_ticket={ticket}"
+                self._send_json({"ok": True, "user": admin_user, "redirect_url": redirect_url})
+            else:
+                with SOC_LOGIN_LOCK:
+                    entry = ADMIN_RATE_LIMIT.setdefault(client_ip, {"fails": 0, "locked_until": 0.0})
+                    entry["fails"] += 1
+                    if entry["fails"] >= SOC_MAX_FAILS:
+                        entry["locked_until"] = time.time() + SOC_LOCK_SECONDS
+                        entry["fails"] = 0
+                        soc_db.log_event("SUPER_ADMIN_SOC_LOCKOUT", "HIGH", client_ip, uid, "Super Admin login via SOC locked 180s after 3 failures")
+                        self._send_json({"ok": False, "locked": True, "retry_after": SOC_LOCK_SECONDS, "error": "Too many failed attempts. Locked for 180s."}, status=HTTPStatus.TOO_MANY_REQUESTS)
+                        return
+                soc_db.log_event("SUPER_ADMIN_SOC_FAILED", "WARN", client_ip, uid, "Invalid Super Admin credentials inside SOC Admin Login")
+                self._send_json({"ok": False, "error": "Invalid Super Admin User ID or Password."}, status=HTTPStatus.UNAUTHORIZED)
             return
 
         if path == "/api/soc/controls/maintenance":

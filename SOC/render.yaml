@@ -21,6 +21,10 @@ services:
         value: "igyr"
       - key: SOC_ADMIN_PASS
         sync: false
+      - key: SUPER_ADMIN_USER
+        value: "igyr"
+      - key: SUPER_ADMIN_PASS
+        sync: false
       - key: SOC_SESSION_SECRET
         generateValue: true
       - key: DB_QUOTA_MB

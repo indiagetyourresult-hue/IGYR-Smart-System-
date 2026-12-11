@@ -37,4 +37,6 @@ Open: `http://localhost:5700`
    - `MAIN_SERVER_URL` — `https://igyrmannagementplatform.vercel.app`
    - `SOC_ADMIN_USER` — `igyr`
    - `SOC_ADMIN_PASS` — Your SOC operator password (entered privately in Render only)
+   - `SUPER_ADMIN_USER` — `igyr`
+   - `SUPER_ADMIN_PASS` — Super Admin portal password for **SOC → Admin Login** (entered privately in Render only; public portal blocks Super Admin logins)
    - `DB_QUOTA_MB` — `5120` (5 GB)

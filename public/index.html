@@ -15,7 +15,7 @@
       }catch(e){}
     })();
   </script>
-  <link rel="stylesheet" href="soc.css?v=1.4">
+  <link rel="stylesheet" href="soc.css?v=1.6">
 </head>
 <body>
   <!-- SOC Authentication Gate -->
@@ -53,6 +53,7 @@
         <span id="socServerStatusPill" class="status-pill checking">Checking 1st Server...</span>
         <span id="socDbEnginePill" class="status-pill neutral">DB: --</span>
         <button type="button" id="socThemeTopBtn" class="theme-toggle-btn" onclick="toggleSocTheme()">☀️ White Mode</button>
+        <button type="button" id="socAdminLoginBtn" class="btn-admin-portal" onclick="openAdminLoginModal()">🔐 Admin Login</button>
         <button type="button" class="btn-ghost" onclick="refreshOverview(true)">↻ Sync Now</button>
         <button type="button" class="btn-danger-sm" onclick="socLogout()">Logout</button>
       </div>
@@ -263,7 +264,36 @@
     </main>
   </div>
 
+  <!-- Super Admin Portal Login Modal (Accessible only after SOC Login) -->
+  <div id="adminLoginModal" class="soc-modal-overlay" style="display:none" onclick="if(event.target===this) closeAdminLoginModal()">
+    <div class="soc-modal-card">
+      <div class="soc-modal-head">
+        <div style="display:flex;align-items:center;gap:12px">
+          <img src="igyr-logo.jpg" alt="IGYR Logo" class="soc-modal-logo">
+          <div>
+            <div class="soc-tag" style="margin-bottom:4px">SUPER ADMIN PORTAL</div>
+            <h3 style="margin:0;color:var(--heading)">Admin Login</h3>
+          </div>
+        </div>
+        <button type="button" class="soc-modal-close" onclick="closeAdminLoginModal()" aria-label="Close">×</button>
+      </div>
+      <p class="soc-sub" style="margin:10px 0 16px;text-align:left">Enter your Super Admin User ID &amp; Password (configured in Render Environment) to launch the Super Admin Dashboard.</p>
+      <div class="soc-form">
+        <label>Super Admin User ID</label>
+        <input id="saUid" type="text" value="igyr" placeholder="Super Admin User ID" autocomplete="off">
+        <label>Super Admin Password</label>
+        <input id="saPw" type="password" placeholder="Enter Super Admin Password">
+        <div class="soc-modal-actions">
+          <button type="button" class="btn-ghost" onclick="closeAdminLoginModal()">Cancel</button>
+          <button type="button" id="saSubmitBtn" class="btn-primary" onclick="submitAdminPortalLogin()">Open Super Admin Portal &rarr;</button>
+        </div>
+        <div id="saLoginErr" class="soc-err"></div>
+        <div id="saFallbackWrap" style="display:none;text-align:center;margin-top:6px"></div>
+      </div>
+    </div>
+  </div>
+
   <div id="socToast" class="soc-toast"></div>
-  <script src="soc.js?v=1.5"></script>
+  <script src="soc.js?v=1.6"></script>
 </body>
 </html>
