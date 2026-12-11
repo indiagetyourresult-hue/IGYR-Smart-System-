@@ -15,7 +15,7 @@
       }catch(e){}
     })();
   </script>
-  <link rel="stylesheet" href="soc.css?v=1.6">
+  <link rel="stylesheet" href="soc.css?v=1.7">
 </head>
 <body>
   <!-- SOC Authentication Gate -->
@@ -53,13 +53,15 @@
         <span id="socServerStatusPill" class="status-pill checking">Checking 1st Server...</span>
         <span id="socDbEnginePill" class="status-pill neutral">DB: --</span>
         <button type="button" id="socThemeTopBtn" class="theme-toggle-btn" onclick="toggleSocTheme()">☀️ White Mode</button>
-        <button type="button" id="socAdminLoginBtn" class="btn-admin-portal" onclick="openAdminLoginModal()">🔐 Admin Login</button>
-        <button type="button" class="btn-ghost" onclick="refreshOverview(true)">↻ Sync Now</button>
+        <button type="button" id="socAdminLoginBtn" class="btn-admin-portal" onclick="handleAdminNavClick()">🔐 Admin Login</button>
+        <button type="button" id="socBackMonitorBtn" class="btn-ghost" style="display:none" onclick="showSocMonitor()">🛡️ SOC Monitor</button>
+        <button type="button" id="socLockAdminBtn" class="btn-ghost" style="display:none" onclick="lockSuperAdminPanel()">🔒 Lock Admin</button>
+        <button type="button" class="btn-ghost" onclick="refreshActiveView()">↻ Sync Now</button>
         <button type="button" class="btn-danger-sm" onclick="socLogout()">Logout</button>
       </div>
     </header>
 
-    <main class="soc-main">
+    <main id="socMainView" class="soc-main">
       <!-- KPI Overview Row -->
       <section class="kpi-grid">
         <div class="kpi-card">
@@ -262,6 +264,181 @@
         </div>
       </section>
     </main>
+
+    <!-- Embedded Super Admin Panel Module (Unlocked via SOC -> Admin Login) -->
+    <section id="socAdminView" class="soc-main" style="display:none">
+      <div class="admin-banner panel-card">
+        <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+          <img id="saHeaderLogo" src="igyr-logo.jpg" alt="IGYR Logo" class="sa-banner-logo">
+          <div>
+            <div class="soc-tag" style="margin-bottom:4px">SUPER ADMIN MODULE INSIDE SOC</div>
+            <h2 style="margin:0;color:var(--heading);font-size:20px">IGYR Super Admin Control Panel</h2>
+            <p class="panel-desc" style="margin-top:3px">Manage registered institutes, reset institute passwords, update public portal logo, legal policies &amp; footer social links directly via Turso Cloud.</p>
+          </div>
+        </div>
+        <div class="admin-tabs-bar" role="tablist">
+          <button type="button" class="admin-tab-btn active" id="saTabBtn_institutes" onclick="switchAdminTab('institutes')">🏛️ Institutes</button>
+          <button type="button" class="admin-tab-btn" id="saTabBtn_logo" onclick="switchAdminTab('logo')">🖼️ Public Logo</button>
+          <button type="button" class="admin-tab-btn" id="saTabBtn_settings" onclick="switchAdminTab('settings')">⚙️ Settings</button>
+        </div>
+      </div>
+
+      <!-- TAB 1: INSTITUTES -->
+      <div id="saTab_institutes" class="admin-tab-panel">
+        <div class="panel-card">
+          <div class="panel-head">
+            <div>
+              <h3>🏛️ Add New Institute</h3>
+              <p class="panel-desc">Institute Login ID is auto-created from the name and password is auto-generated securely.</p>
+            </div>
+          </div>
+          <div class="admin-form-grid">
+            <input id="saInName" type="text" placeholder="Institute name e.g. Oxford Academy">
+            <input id="saInEmail" type="email" placeholder="Institute Email (for password recovery)">
+            <input id="saInLoc" type="text" placeholder="Location / City">
+            <input id="saInDet" type="text" placeholder="Other details / Phone">
+          </div>
+          <div style="margin-top:12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+            <button type="button" class="btn-primary" id="saAddInstBtn" onclick="saCreateInstitute()">+ Add Institute</button>
+            <div id="saInstCreatedBanner" class="sa-created-banner" style="display:none"></div>
+          </div>
+        </div>
+
+        <div class="panel-card" style="margin-top:16px">
+          <div class="panel-head">
+            <div>
+              <h3>🏫 Registered Institutes (<span id="saInstTotalCount">0</span>)</h3>
+              <p class="panel-desc">View credentials, reset login password, or permanently delete an institute.</p>
+            </div>
+            <input id="saInstSearch" type="text" class="search-inp" placeholder="Search institute..." oninput="renderAdminInstitutes()">
+          </div>
+          <div class="table-wrap">
+            <table class="soc-table">
+              <thead>
+                <tr>
+                  <th>Institute Name</th>
+                  <th>Location</th>
+                  <th>Details / Email</th>
+                  <th>Login ID</th>
+                  <th>Password</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="saInstTableBody">
+                <tr><td colspan="6" class="muted-cell">Loading institutes...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: PUBLIC LOGO -->
+      <div id="saTab_logo" class="admin-tab-panel" style="display:none">
+        <div class="panel-card">
+          <div class="panel-head">
+            <div>
+              <h3>🖼️ Public Portal Logo</h3>
+              <p class="panel-desc">This circular logo appears in the top header, public login card, Security Auth loader, and Maintenance screen.</p>
+            </div>
+          </div>
+          <div class="sa-logo-preview-row">
+            <img id="saLogoPreview" src="igyr-logo.jpg" alt="Public Portal Logo Preview" class="sa-big-logo-preview">
+            <div style="flex:1;min-width:220px">
+              <h4 style="margin:0 0 6px;color:var(--heading)">Round Logo Preview</h4>
+              <p class="panel-desc" style="margin-bottom:12px">Upload an image file to update the public platform logo across all user browsers.</p>
+              <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                <input id="saLogoFile" type="file" accept="image/*" class="sa-file-inp">
+                <button type="button" class="btn-primary" onclick="saUploadPublicLogo()">Upload &amp; Save Logo</button>
+                <button type="button" class="btn-ghost" onclick="saResetDefaultLogo()">Reset to Default</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: PLATFORM SETTINGS -->
+      <div id="saTab_settings" class="admin-tab-panel" style="display:none">
+        <div class="panel-card">
+          <div class="panel-head">
+            <div>
+              <h3>⚙️ Platform Settings (Footer, Legal Text &amp; Social Links)</h3>
+              <p class="panel-desc">Update the English About, Privacy Policy, and Policies text shown on the public footer, plus third-party social links.</p>
+            </div>
+          </div>
+          <div class="sa-settings-stack">
+            <div>
+              <label class="field-lbl">ℹ️ About Text (English)</label>
+              <textarea id="saSetAbout" rows="4" class="sa-textarea" placeholder="Write about the platform in English..."></textarea>
+            </div>
+            <div>
+              <label class="field-lbl">🔒 Privacy Policy Text (English)</label>
+              <textarea id="saSetPrivacy" rows="5" class="sa-textarea" placeholder="Enter your Privacy Policy in English text format..."></textarea>
+            </div>
+            <div>
+              <label class="field-lbl">📜 Policies / Terms Text (English)</label>
+              <textarea id="saSetPolicies" rows="5" class="sa-textarea" placeholder="Enter your Policies / Terms of Use in English text format..."></textarea>
+            </div>
+          </div>
+
+          <hr style="border:0;border-top:1px solid var(--border);margin:18px 0">
+          <h4 style="margin:0 0 10px;color:var(--accent);font-size:14.5px">🌐 Third-Party Footer Social Media Links</h4>
+          <div class="admin-form-grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
+            <div>
+              <label class="field-lbl">📸 Instagram Link</label>
+              <input id="saSetIg" type="url" class="sa-inp" placeholder="https://instagram.com/yourinstitute">
+            </div>
+            <div>
+              <label class="field-lbl">📘 Facebook Link</label>
+              <input id="saSetFb" type="url" class="sa-inp" placeholder="https://facebook.com/yourinstitute">
+            </div>
+            <div>
+              <label class="field-lbl">💼 LinkedIn Link</label>
+              <input id="saSetLi" type="url" class="sa-inp" placeholder="https://linkedin.com/company/yourinstitute">
+            </div>
+          </div>
+          <div style="margin-top:16px">
+            <button type="button" class="btn-primary" id="saSaveSettingsBtn" onclick="saSavePlatformSettings()">💾 Save Platform Settings</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Reset Institute Password Modal -->
+  <div id="saResetPwModal" class="soc-modal-overlay" style="display:none" onclick="if(event.target===this) closeResetPwModal()">
+    <div class="soc-modal-card">
+      <div class="soc-modal-head">
+        <h3 style="margin:0;color:var(--heading)">🔑 Reset Institute Password</h3>
+        <button type="button" class="soc-modal-close" onclick="closeResetPwModal()">×</button>
+      </div>
+      <p class="soc-sub" id="saResetPwDesc" style="margin:10px 0 14px;text-align:left">Set a new password for this institute.</p>
+      <div class="soc-form">
+        <label>New Password</label>
+        <div class="inline-row">
+          <input id="saResetPwVal" type="text" placeholder="Enter new password" autocomplete="off">
+          <button type="button" class="btn-ghost" onclick="saGenerateResetPw()">🎲 Generate</button>
+        </div>
+        <div class="soc-modal-actions" style="margin-top:14px">
+          <button type="button" class="btn-ghost" onclick="closeResetPwModal()">Cancel</button>
+          <button type="button" class="btn-primary" onclick="saConfirmResetPw()">Save New Password</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirm Delete Institute Modal -->
+  <div id="saConfirmDelModal" class="soc-modal-overlay" style="display:none" onclick="if(event.target===this) closeDelInstModal()">
+    <div class="soc-modal-card">
+      <div class="soc-modal-head">
+        <h3 style="margin:0;color:var(--red)">⚠️ Delete Institute Permanently</h3>
+        <button type="button" class="soc-modal-close" onclick="closeDelInstModal()">×</button>
+      </div>
+      <p class="soc-sub" id="saDelInstDesc" style="margin:12px 0 18px;text-align:left">Are you sure?</p>
+      <div class="soc-modal-actions">
+        <button type="button" class="btn-ghost" onclick="closeDelInstModal()">Cancel</button>
+        <button type="button" class="btn-danger-sm" style="padding:10px 18px" onclick="saConfirmDeleteInst()">Yes, Wipe Institute</button>
+      </div>
+    </div>
   </div>
 
   <!-- Super Admin Portal Login Modal (Accessible only after SOC Login) -->
@@ -277,7 +454,7 @@
         </div>
         <button type="button" class="soc-modal-close" onclick="closeAdminLoginModal()" aria-label="Close">×</button>
       </div>
-      <p class="soc-sub" style="margin:10px 0 16px;text-align:left">Enter your Super Admin User ID &amp; Password (configured in Render Environment) to launch the Super Admin Dashboard.</p>
+      <p class="soc-sub" style="margin:10px 0 16px;text-align:left">Enter your Super Admin User ID &amp; Password (configured in Render Environment) to unlock the Super Admin Panel inside SOC.</p>
       <div class="soc-form">
         <label>Super Admin User ID</label>
         <input id="saUid" type="text" value="igyr" placeholder="Super Admin User ID" autocomplete="off">
@@ -285,15 +462,14 @@
         <input id="saPw" type="password" placeholder="Enter Super Admin Password">
         <div class="soc-modal-actions">
           <button type="button" class="btn-ghost" onclick="closeAdminLoginModal()">Cancel</button>
-          <button type="button" id="saSubmitBtn" class="btn-primary" onclick="submitAdminPortalLogin()">Open Super Admin Portal &rarr;</button>
+          <button type="button" id="saSubmitBtn" class="btn-primary" onclick="submitAdminPortalLogin()">Unlock Super Admin Panel &rarr;</button>
         </div>
         <div id="saLoginErr" class="soc-err"></div>
-        <div id="saFallbackWrap" style="display:none;text-align:center;margin-top:6px"></div>
       </div>
     </div>
   </div>
 
   <div id="socToast" class="soc-toast"></div>
-  <script src="soc.js?v=1.6"></script>
+  <script src="soc.js?v=1.7"></script>
 </body>
 </html>

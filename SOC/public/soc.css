@@ -825,6 +825,154 @@ body {
   margin-top: 0;
 }
 
+/* Embedded Super Admin Module Styles */
+.admin-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.sa-banner-logo {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  object-fit: contain;
+  background: #ffffff;
+  padding: 2px;
+  border: 2px solid var(--accent);
+  flex-shrink: 0;
+}
+
+.admin-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-tab-btn {
+  padding: 9px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel-alt);
+  color: var(--subtext);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.admin-tab-btn:hover {
+  border-color: var(--accent);
+  color: var(--heading);
+}
+
+.admin-tab-btn.active {
+  background: linear-gradient(135deg, #2563eb 0%, #0284c7 100%);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.admin-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.admin-form-grid input,
+.sa-inp,
+.sa-textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--heading);
+  font-family: inherit;
+  font-size: 13.5px;
+  outline: none;
+}
+
+.admin-form-grid input:focus,
+.sa-inp:focus,
+.sa-textarea:focus {
+  border-color: var(--accent);
+}
+
+.sa-textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.sa-settings-stack {
+  display: grid;
+  gap: 14px;
+}
+
+.sa-created-banner {
+  background: var(--pill-on-bg);
+  color: var(--pill-on-fg);
+  border: 1px solid var(--green);
+  padding: 8px 14px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.sa-logo-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.sa-big-logo-preview {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  object-fit: contain;
+  background: #ffffff;
+  padding: 4px;
+  border: 2px solid var(--accent);
+  box-shadow: 0 6px 20px rgba(37, 99, 235, 0.2);
+  flex-shrink: 0;
+}
+
+.sa-file-inp {
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px dashed var(--border);
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: 12.5px;
+  max-width: 100%;
+}
+
+.sa-id-pill {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--pill-neu-bg);
+  color: var(--pill-neu-fg);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.sa-pw-code {
+  font-family: monospace;
+  font-weight: 700;
+  color: var(--green);
+  font-size: 13px;
+}
+
+.sa-row-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 @media (max-width: 768px) {
   .soc-topbar {
     padding: 10px 14px;

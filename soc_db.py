@@ -6,6 +6,7 @@ Connects to shared Turso Cloud DB (with local SQLite fallback for offline localh
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import sqlite3
 import ssl
@@ -674,3 +675,183 @@ def get_database_analytics() -> Dict[str, Any]:
             "active_monitors": monitors_count,
         },
     }
+
+
+DEFAULT_SITE_TEXTS = {
+    "about_text": "IGYR Smart Platform is an all-in-one digital management portal for educational institutes, faculty members, and students.",
+    "privacy_text": "Data is stored securely for institute operations and session authentication. We do not sell or share personal records with unauthorized third parties.",
+    "policies_text": "Use this portal strictly for authorized educational and institute management activities, and keep your login credentials confidential.",
+}
+
+SITE_SETTING_KEYS = (
+    "logo",
+    "about_text",
+    "privacy_text",
+    "policies_text",
+    "social_instagram",
+    "social_facebook",
+    "social_linkedin",
+)
+
+
+def _rnd_pw(length: int = 6) -> str:
+    alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+    return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+def get_super_admin_state() -> Dict[str, Any]:
+    """Return full Super Admin dataset directly from shared Turso/SQLite for SOC Admin Panel."""
+    res = execute_pipeline([
+        {"type": "execute", "stmt": {"sql": "SELECT id, name, loc, det, email, logo FROM institutes;"}},
+        {"type": "execute", "stmt": {"sql": "SELECT id, pw, role, name, inst, email FROM users WHERE role = 'institute';"}},
+        {"type": "execute", "stmt": {"sql": "SELECT key, value FROM system_config WHERE key IN ('logo', 'about_text', 'privacy_text', 'policies_text', 'social_instagram', 'social_facebook', 'social_linkedin');"}},
+        {"type": "close"},
+    ])
+    results = res.get("results", [])
+    inst_rows = _safe_extract(results, 0)
+    user_rows = _safe_extract(results, 1)
+    cfg_rows = _safe_extract(results, 2)
+
+    pw_map = {}
+    email_map = {}
+    for u in user_rows:
+        uid_low = str(u.get("id") or "").strip().lower()
+        inst_low = str(u.get("inst") or "").strip().lower()
+        for k in (uid_low, inst_low):
+            if k:
+                pw_map[k] = str(u.get("pw") or "-")
+                if u.get("email"):
+                    email_map[k] = str(u.get("email") or "")
+
+    institutes = []
+    for ins in inst_rows:
+        iid = str(ins.get("id") or "")
+        k = iid.strip().lower()
+        institutes.append({
+            "id": iid,
+            "name": str(ins.get("name") or iid),
+            "loc": str(ins.get("loc") or ""),
+            "det": str(ins.get("det") or ""),
+            "email": str(ins.get("email") or email_map.get(k, "")),
+            "pw": pw_map.get(k, "-"),
+            "has_logo": bool(ins.get("logo")),
+        })
+
+    cfg = {str(r.get("key") or ""): str(r.get("value") or "") for r in cfg_rows}
+    site_settings = {
+        "about_text": cfg.get("about_text") or DEFAULT_SITE_TEXTS["about_text"],
+        "privacy_text": cfg.get("privacy_text") or DEFAULT_SITE_TEXTS["privacy_text"],
+        "policies_text": cfg.get("policies_text") or DEFAULT_SITE_TEXTS["policies_text"],
+        "social_instagram": cfg.get("social_instagram") or "",
+        "social_facebook": cfg.get("social_facebook") or "",
+        "social_linkedin": cfg.get("social_linkedin") or "",
+    }
+    return {
+        "institutes": institutes,
+        "logo": cfg.get("logo") or "",
+        "site_settings": site_settings,
+    }
+
+
+def admin_create_institute(name: str, email: str = "", loc: str = "", det: str = "", actor_ip: str = "") -> Dict[str, Any]:
+    clean_name = (name or "").strip()
+    if not clean_name:
+        raise ValueError("Institute name is required.")
+    inst_id = re.sub(r"[^a-z0-9_-]", "", clean_name.lower().replace(" ", "")) or clean_name
+    existing_u = query("SELECT id FROM users WHERE LOWER(id) = LOWER(?);", [inst_id])
+    existing_i = query("SELECT id FROM institutes WHERE LOWER(id) = LOWER(?);", [inst_id])
+    if existing_u or existing_i:
+        raise ValueError(f'An institute with ID "{inst_id}" already exists. Choose a different name.')
+
+    pw = _rnd_pw(6)
+    clean_email = (email or "").strip()
+    clean_loc = (loc or "").strip()
+    clean_det = (det or "").strip()
+    execute_pipeline([
+        {
+            "type": "execute",
+            "stmt": {
+                "sql": "INSERT INTO institutes (id, name, loc, det, email) VALUES (?, ?, ?, ?, ?);",
+                "args": [_format_arg(x) for x in (inst_id, clean_name, clean_loc, clean_det, clean_email)],
+            },
+        },
+        {
+            "type": "execute",
+            "stmt": {
+                "sql": "INSERT INTO users (id, pw, role, name, inst, email) VALUES (?, ?, 'institute', ?, ?, ?);",
+                "args": [_format_arg(x) for x in (inst_id, pw, clean_name, inst_id, clean_email)],
+            },
+        },
+        {"type": "close"},
+    ])
+    log_event("ADMIN_INSTITUTE_CREATED", "INFO", actor_ip, "igyr", f"Created institute {clean_name} ({inst_id})")
+    return {"id": inst_id, "name": clean_name, "email": clean_email, "loc": clean_loc, "det": clean_det, "pw": pw}
+
+
+def admin_reset_institute_password(inst_id: str, new_pw: str = "", actor_ip: str = "") -> Dict[str, Any]:
+    clean_id = (inst_id or "").strip()
+    if not clean_id:
+        raise ValueError("Institute ID is required.")
+    final_pw = (new_pw or "").strip() or _rnd_pw(6)
+    inst_rows = query("SELECT id, name, email FROM institutes WHERE id = ? OR LOWER(id) = LOWER(?);", [clean_id, clean_id])
+    inst_name = inst_rows[0]["name"] if inst_rows else clean_id
+    inst_email = (inst_rows[0].get("email") or "") if inst_rows else ""
+
+    existing_u = query("SELECT id FROM users WHERE LOWER(id) = LOWER(?) OR (role = 'institute' AND LOWER(inst) = LOWER(?));", [clean_id, clean_id])
+    if existing_u:
+        execute(
+            "UPDATE users SET pw = ? WHERE LOWER(id) = LOWER(?) OR (role = 'institute' AND LOWER(inst) = LOWER(?));",
+            [final_pw, clean_id, clean_id],
+        )
+    else:
+        execute(
+            "INSERT INTO users (id, pw, role, name, inst, email) VALUES (?, ?, 'institute', ?, ?, ?);",
+            [clean_id, final_pw, inst_name, clean_id, inst_email],
+        )
+    log_event("ADMIN_INSTITUTE_PW_RESET", "INFO", actor_ip, clean_id, f"Super Admin reset password for {inst_name}")
+    return {"id": clean_id, "name": inst_name, "pw": final_pw}
+
+
+def admin_delete_institute(inst_id: str, actor_ip: str = "") -> None:
+    clean_id = (inst_id or "").strip()
+    if not clean_id:
+        raise ValueError("Institute ID is required.")
+    clean_lower = clean_id.lower()
+    stmts = [
+        ("DELETE FROM institutes WHERE id = ? OR LOWER(id) = ?;", [clean_id, clean_lower]),
+        ("DELETE FROM users WHERE inst = ? OR LOWER(inst) = ? OR id = ? OR LOWER(id) = ?;", [clean_id, clean_lower, clean_id, clean_lower]),
+        ("DELETE FROM students WHERE inst = ? OR LOWER(inst) = ?;", [clean_id, clean_lower]),
+        ("DELETE FROM classes WHERE inst = ? OR LOWER(inst) = ?;", [clean_id, clean_lower]),
+        ("DELETE FROM subjects WHERE inst = ? OR LOWER(inst) = ?;", [clean_id, clean_lower]),
+        ("DELETE FROM attendance WHERE inst = ? OR LOWER(inst) = ?;", [clean_id, clean_lower]),
+        ("DELETE FROM payments WHERE inst = ? OR LOWER(inst) = ?;", [clean_id, clean_lower]),
+        ("DELETE FROM timetables WHERE inst = ? OR LOWER(inst) = ?;", [clean_id, clean_lower]),
+        ("DELETE FROM materials WHERE inst = ? OR LOWER(inst) = ?;", [clean_id, clean_lower]),
+        ("DELETE FROM announcements WHERE inst = ? OR LOWER(inst) = ?;", [clean_id, clean_lower]),
+        ("DELETE FROM exams WHERE inst = ? OR LOWER(inst) = ?;", [clean_id, clean_lower]),
+        ("DELETE FROM results WHERE inst = ? OR LOWER(inst) = ?;", [clean_id, clean_lower]),
+        ("DELETE FROM fee_bills WHERE inst = ? OR LOWER(inst) = ?;", [clean_id, clean_lower]),
+        ("DELETE FROM teacher_attendance WHERE inst = ? OR LOWER(inst) = ?;", [clean_id, clean_lower]),
+    ]
+    reqs = [{"type": "execute", "stmt": {"sql": sql, "args": [_format_arg(a) for a in args]}} for sql, args in stmts] + [{"type": "close"}]
+    execute_pipeline(reqs)
+    log_event("ADMIN_INSTITUTE_DELETED", "HIGH", actor_ip, clean_id, f"Super Admin permanently wiped institute {clean_id}")
+
+
+def admin_save_site_settings(settings: Dict[str, Any], actor_ip: str = "") -> Dict[str, str]:
+    stmts = []
+    saved: Dict[str, str] = {}
+    for key in SITE_SETTING_KEYS:
+        if key in settings:
+            val = str(settings.get(key) or "").strip()
+            stmts.append((
+                "INSERT INTO system_config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value;",
+                [key, val],
+            ))
+            saved[key] = val
+    if stmts:
+        reqs = [{"type": "execute", "stmt": {"sql": sql, "args": [_format_arg(a) for a in args]}} for sql, args in stmts] + [{"type": "close"}]
+        execute_pipeline(reqs)
+        ev = "ADMIN_LOGO_UPDATED" if list(saved.keys()) == ["logo"] else "ADMIN_SETTINGS_UPDATED"
+        log_event(ev, "INFO", actor_ip, "igyr", f"Updated keys: {', '.join(saved.keys())}")
+    return saved

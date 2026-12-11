@@ -2,9 +2,15 @@
   'use strict';
 
   const TOKEN_KEY = 'igyr_soc_token';
+  const ADMIN_TOKEN_KEY = 'igyr_soc_admin_token';
   const THEME_KEY = 'igyr_soc_theme';
   let socToken = sessionStorage.getItem(TOKEN_KEY) || '';
+  let socAdminToken = sessionStorage.getItem(ADMIN_TOKEN_KEY) || '';
   let latestData = null;
+  let adminData = null;
+  let currentAdminTab = 'institutes';
+  let pendingResetInstId = '';
+  let pendingDelInstId = '';
   let pollTimer = null;
   let maintMsgDirty = false;
   let maintProgDirty = false;
@@ -50,21 +56,41 @@
   async function api(path, opts = {}) {
     const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
     if (socToken) headers['X-SOC-Token'] = socToken;
+    if (socAdminToken) headers['X-SOC-Admin-Token'] = socAdminToken;
     const res = await fetch(path, Object.assign({}, opts, { headers, cache: 'no-store' }));
     const data = await res.json().catch(() => ({}));
-    if (res.status === 401 && path !== '/api/soc/login') {
+    if (res.status === 401 && path !== '/api/soc/login' && path !== '/api/soc/admin-login') {
+      if (path.startsWith('/api/soc/admin/') && data.error !== 'SOC authentication required.') {
+        lockSuperAdminPanel();
+        openAdminLoginModal();
+        throw new Error('Super Admin session expired');
+      }
       socLogout();
       throw new Error('Session expired');
     }
     return { res, data };
   }
 
+  function updateAdminNavButtons() {
+    const adminOpen = document.getElementById('socAdminView')?.style.display !== 'none';
+    const loginBtn = document.getElementById('socAdminLoginBtn');
+    const backBtn = document.getElementById('socBackMonitorBtn');
+    const lockBtn = document.getElementById('socLockAdminBtn');
+    if (loginBtn) {
+      loginBtn.textContent = socAdminToken ? '👑 Super Admin Panel' : '🔐 Admin Login';
+      loginBtn.style.display = adminOpen ? 'none' : 'inline-flex';
+    }
+    if (backBtn) backBtn.style.display = adminOpen ? 'inline-flex' : 'none';
+    if (lockBtn) lockBtn.style.display = socAdminToken ? 'inline-flex' : 'none';
+  }
+
   function showApp() {
     document.getElementById('socLoginView').style.display = 'none';
     document.getElementById('socAppView').style.display = 'block';
+    showSocMonitor();
     refreshOverview(true);
     if (pollTimer) clearInterval(pollTimer);
-    pollTimer = setInterval(() => refreshOverview(false), 3500);
+    pollTimer = setInterval(() => refreshOverview(false), 4500);
   }
 
   function showLogin() {
@@ -98,7 +124,10 @@
 
   function socLogout() {
     socToken = '';
+    socAdminToken = '';
+    adminData = null;
     sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(ADMIN_TOKEN_KEY);
     showLogin();
   }
 
@@ -463,10 +492,8 @@
     const m = document.getElementById('adminLoginModal');
     const err = document.getElementById('saLoginErr');
     const pw = document.getElementById('saPw');
-    const fb = document.getElementById('saFallbackWrap');
     if (err) err.textContent = '';
     if (pw) pw.value = '';
-    if (fb) { fb.style.display = 'none'; fb.innerHTML = ''; }
     if (m) m.style.display = 'flex';
     setTimeout(() => { if (pw) pw.focus(); }, 60);
   }
@@ -476,18 +503,307 @@
     if (m) m.style.display = 'none';
   }
 
+  function handleAdminNavClick() {
+    if (socAdminToken) {
+      openSuperAdminPanel();
+    } else {
+      openAdminLoginModal();
+    }
+  }
+
+  function showSocMonitor() {
+    const mainEl = document.getElementById('socMainView');
+    const admEl = document.getElementById('socAdminView');
+    if (mainEl) mainEl.style.display = 'grid';
+    if (admEl) admEl.style.display = 'none';
+    updateAdminNavButtons();
+  }
+
+  function lockSuperAdminPanel() {
+    socAdminToken = '';
+    adminData = null;
+    sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+    showSocMonitor();
+    showToast('Super Admin panel locked');
+  }
+
+  async function openSuperAdminPanel() {
+    const mainEl = document.getElementById('socMainView');
+    const admEl = document.getElementById('socAdminView');
+    if (mainEl) mainEl.style.display = 'none';
+    if (admEl) admEl.style.display = 'grid';
+    updateAdminNavButtons();
+    await loadSuperAdminState();
+  }
+
+  function refreshActiveView() {
+    const admOpen = document.getElementById('socAdminView')?.style.display !== 'none';
+    if (admOpen) {
+      loadSuperAdminState(true);
+    } else {
+      refreshOverview(true);
+    }
+  }
+
+  function switchAdminTab(tabName) {
+    currentAdminTab = tabName;
+    ['institutes', 'logo', 'settings'].forEach(t => {
+      const panel = document.getElementById(`saTab_${t}`);
+      const btn = document.getElementById(`saTabBtn_${t}`);
+      if (panel) panel.style.display = t === tabName ? 'block' : 'none';
+      if (btn) btn.classList.toggle('active', t === tabName);
+    });
+  }
+
+  function renderAdminInstitutes() {
+    const tbody = document.getElementById('saInstTableBody');
+    const countEl = document.getElementById('saInstTotalCount');
+    if (!tbody || !adminData) return;
+    const allInsts = adminData.institutes || [];
+    if (countEl) countEl.textContent = String(allInsts.length);
+    const term = (document.getElementById('saInstSearch')?.value || '').trim().toLowerCase();
+    const list = allInsts.filter(i => !term || i.name.toLowerCase().includes(term) || i.id.toLowerCase().includes(term) || (i.loc || '').toLowerCase().includes(term));
+
+    if (!list.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="muted-cell">No institutes registered yet.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = list.map(i => `
+      <tr>
+        <td><b>${esc(i.name)}</b></td>
+        <td>${esc(i.loc || '-')}</td>
+        <td><div style="font-size:12px">${esc(i.det || '-')}</div><div class="text-muted" style="font-size:11px">${esc(i.email || '')}</div></td>
+        <td><span class="sa-id-pill">${esc(i.id)}</span></td>
+        <td><span class="sa-pw-code">${esc(i.pw || '-')}</span></td>
+        <td>
+          <div class="sa-row-actions">
+            <button type="button" class="btn-ghost" onclick="openResetPwModal('${esc(i.id)}')">🔑 Reset PW</button>
+            <button type="button" class="btn-danger-sm" onclick="openDelInstModal('${esc(i.id)}')">Delete</button>
+          </div>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  function renderSuperAdminState() {
+    if (!adminData) return;
+    renderAdminInstitutes();
+
+    const logoSrc = adminData.logo || 'igyr-logo.jpg';
+    const headerLogo = document.getElementById('saHeaderLogo');
+    const previewLogo = document.getElementById('saLogoPreview');
+    if (headerLogo) headerLogo.src = logoSrc;
+    if (previewLogo) previewLogo.src = logoSrc;
+
+    const ss = adminData.site_settings || {};
+    const abEl = document.getElementById('saSetAbout');
+    const prEl = document.getElementById('saSetPrivacy');
+    const poEl = document.getElementById('saSetPolicies');
+    const igEl = document.getElementById('saSetIg');
+    const fbEl = document.getElementById('saSetFb');
+    const liEl = document.getElementById('saSetLi');
+    if (abEl && document.activeElement !== abEl) abEl.value = ss.about_text || '';
+    if (prEl && document.activeElement !== prEl) prEl.value = ss.privacy_text || '';
+    if (poEl && document.activeElement !== poEl) poEl.value = ss.policies_text || '';
+    if (igEl && document.activeElement !== igEl) igEl.value = ss.social_instagram || '';
+    if (fbEl && document.activeElement !== fbEl) fbEl.value = ss.social_facebook || '';
+    if (liEl && document.activeElement !== liEl) liEl.value = ss.social_linkedin || '';
+  }
+
+  async function loadSuperAdminState(manual = false) {
+    try {
+      const { res, data } = await api('/api/soc/admin/overview');
+      if (res.ok && data.ok) {
+        adminData = data;
+        renderSuperAdminState();
+        if (manual) showToast('Super Admin panel synchronized');
+      }
+    } catch (e) {
+      if (manual) showToast('Admin sync notice: ' + e.message);
+    }
+  }
+
+  async function saCreateInstitute() {
+    const name = (document.getElementById('saInName')?.value || '').trim();
+    const email = (document.getElementById('saInEmail')?.value || '').trim();
+    const loc = (document.getElementById('saInLoc')?.value || '').trim();
+    const det = (document.getElementById('saInDet')?.value || '').trim();
+    if (!name) return showToast('Enter institute name');
+    const btn = document.getElementById('saAddInstBtn');
+    const banner = document.getElementById('saInstCreatedBanner');
+    if (btn) btn.disabled = true;
+    try {
+      const { res, data } = await api('/api/soc/admin/institutes', {
+        method: 'POST',
+        body: JSON.stringify({ name, email, loc, det })
+      });
+      if (res.ok && data.ok && data.institute) {
+        const ins = data.institute;
+        ['saInName', 'saInEmail', 'saInLoc', 'saInDet'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.value = '';
+        });
+        if (banner) {
+          banner.style.display = 'block';
+          banner.innerHTML = `✅ Created <b>${esc(ins.name)}</b> • ID: <code>${esc(ins.id)}</code> • Password: <code>${esc(ins.pw)}</code>`;
+        }
+        showToast(`Institute "${ins.name}" created!`);
+        await loadSuperAdminState();
+        refreshOverview(false);
+      } else {
+        showToast(data.error || 'Failed to add institute');
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function randomPw6() {
+    const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    let out = '';
+    for (let i = 0; i < 6; i++) out += chars[Math.floor(Math.random() * chars.length)];
+    return out;
+  }
+
+  function openResetPwModal(instId) {
+    pendingResetInstId = instId;
+    const ins = (adminData?.institutes || []).find(i => i.id === instId);
+    const desc = document.getElementById('saResetPwDesc');
+    const inp = document.getElementById('saResetPwVal');
+    if (desc) desc.innerHTML = `Set a new password for <b>${esc(ins ? ins.name : instId)}</b> (Login ID: <code>${esc(instId)}</code>)`;
+    if (inp) inp.value = randomPw6();
+    const m = document.getElementById('saResetPwModal');
+    if (m) m.style.display = 'flex';
+  }
+
+  function closeResetPwModal() {
+    const m = document.getElementById('saResetPwModal');
+    if (m) m.style.display = 'none';
+  }
+
+  function saGenerateResetPw() {
+    const inp = document.getElementById('saResetPwVal');
+    if (inp) inp.value = randomPw6();
+  }
+
+  async function saConfirmResetPw() {
+    const pw = (document.getElementById('saResetPwVal')?.value || '').trim();
+    if (!pendingResetInstId || !pw) return showToast('Password cannot be empty');
+    const { res, data } = await api('/api/soc/admin/institutes/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ id: pendingResetInstId, pw })
+    });
+    if (res.ok && data.ok) {
+      closeResetPwModal();
+      showToast(`Password for ${pendingResetInstId} updated to "${pw}"`);
+      await loadSuperAdminState();
+    } else {
+      showToast(data.error || 'Password reset failed');
+    }
+  }
+
+  function openDelInstModal(instId) {
+    pendingDelInstId = instId;
+    const ins = (adminData?.institutes || []).find(i => i.id === instId);
+    const desc = document.getElementById('saDelInstDesc');
+    if (desc) desc.innerHTML = `Permanently wipe <b>${esc(ins ? ins.name : instId)}</b> (<code>${esc(instId)}</code>) and ALL associated classes, faculty, students, attendance, fees, timetables, and exams?`;
+    const m = document.getElementById('saConfirmDelModal');
+    if (m) m.style.display = 'flex';
+  }
+
+  function closeDelInstModal() {
+    const m = document.getElementById('saConfirmDelModal');
+    if (m) m.style.display = 'none';
+  }
+
+  async function saConfirmDeleteInst() {
+    if (!pendingDelInstId) return;
+    const { res, data } = await api('/api/soc/admin/institutes/delete', {
+      method: 'POST',
+      body: JSON.stringify({ id: pendingDelInstId })
+    });
+    if (res.ok && data.ok) {
+      closeDelInstModal();
+      showToast(`Institute "${pendingDelInstId}" permanently deleted`);
+      await loadSuperAdminState();
+      refreshOverview(false);
+    } else {
+      showToast(data.error || 'Delete failed');
+    }
+  }
+
+  function saUploadPublicLogo() {
+    const fileEl = document.getElementById('saLogoFile');
+    const file = fileEl && fileEl.files && fileEl.files[0];
+    if (!file) return showToast('Select an image file first');
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = String(reader.result || '');
+      const { res, data } = await api('/api/soc/admin/logo', {
+        method: 'POST',
+        body: JSON.stringify({ logo: dataUrl })
+      });
+      if (res.ok && data.ok) {
+        showToast('Public Portal Logo saved to Turso!');
+        await loadSuperAdminState();
+      } else {
+        showToast(data.error || 'Logo save failed');
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function saResetDefaultLogo() {
+    const { res, data } = await api('/api/soc/admin/logo', {
+      method: 'POST',
+      body: JSON.stringify({ logo: '' })
+    });
+    if (res.ok && data.ok) {
+      showToast('Reverted to default IGYR logo');
+      await loadSuperAdminState();
+    } else {
+      showToast(data.error || 'Reset failed');
+    }
+  }
+
+  async function saSavePlatformSettings() {
+    const payload = {
+      about_text: (document.getElementById('saSetAbout')?.value || '').trim(),
+      privacy_text: (document.getElementById('saSetPrivacy')?.value || '').trim(),
+      policies_text: (document.getElementById('saSetPolicies')?.value || '').trim(),
+      social_instagram: (document.getElementById('saSetIg')?.value || '').trim(),
+      social_facebook: (document.getElementById('saSetFb')?.value || '').trim(),
+      social_linkedin: (document.getElementById('saSetLi')?.value || '').trim()
+    };
+    const btn = document.getElementById('saSaveSettingsBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const { res, data } = await api('/api/soc/admin/settings', {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      if (res.ok && data.ok) {
+        showToast('Platform Settings & Footer Links saved!');
+        await loadSuperAdminState();
+      } else {
+        showToast(data.error || 'Save settings failed');
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
   async function submitAdminPortalLogin() {
     const uid = (document.getElementById('saUid').value || '').trim();
     const pw = (document.getElementById('saPw').value || '').trim();
     const err = document.getElementById('saLoginErr');
     const btn = document.getElementById('saSubmitBtn');
-    const fb = document.getElementById('saFallbackWrap');
     if (!uid || !pw) {
       err.textContent = 'Enter Super Admin User ID and Password.';
       return;
     }
     err.textContent = '';
-    if (fb) { fb.style.display = 'none'; fb.innerHTML = ''; }
     btn.disabled = true;
     btn.textContent = 'Authenticating...';
     try {
@@ -495,14 +811,13 @@
         method: 'POST',
         body: JSON.stringify({ uid, pw })
       });
-      if (res.ok && data.ok && data.redirect_url) {
+      if (res.ok && data.ok && data.admin_token) {
         document.getElementById('saPw').value = '';
-        showToast('Super Admin authenticated. Opening portal...');
+        socAdminToken = data.admin_token;
+        sessionStorage.setItem(ADMIN_TOKEN_KEY, socAdminToken);
         closeAdminLoginModal();
-        const tab = window.open(data.redirect_url, '_blank');
-        if (!tab) {
-          window.location.href = data.redirect_url;
-        }
+        showToast('Super Admin Panel unlocked inside SOC');
+        await openSuperAdminPanel();
       } else {
         err.textContent = data.error || 'Invalid Super Admin User ID or Password.';
       }
@@ -510,7 +825,7 @@
       err.textContent = 'Connection error: ' + e.message;
     } finally {
       btn.disabled = false;
-      btn.textContent = 'Open Super Admin Portal \u2192';
+      btn.textContent = 'Unlock Super Admin Panel \u2192';
     }
   }
 
@@ -545,6 +860,23 @@
   window.openAdminLoginModal = openAdminLoginModal;
   window.closeAdminLoginModal = closeAdminLoginModal;
   window.submitAdminPortalLogin = submitAdminPortalLogin;
+  window.handleAdminNavClick = handleAdminNavClick;
+  window.showSocMonitor = showSocMonitor;
+  window.lockSuperAdminPanel = lockSuperAdminPanel;
+  window.refreshActiveView = refreshActiveView;
+  window.switchAdminTab = switchAdminTab;
+  window.renderAdminInstitutes = renderAdminInstitutes;
+  window.saCreateInstitute = saCreateInstitute;
+  window.openResetPwModal = openResetPwModal;
+  window.closeResetPwModal = closeResetPwModal;
+  window.saGenerateResetPw = saGenerateResetPw;
+  window.saConfirmResetPw = saConfirmResetPw;
+  window.openDelInstModal = openDelInstModal;
+  window.closeDelInstModal = closeDelInstModal;
+  window.saConfirmDeleteInst = saConfirmDeleteInst;
+  window.saUploadPublicLogo = saUploadPublicLogo;
+  window.saResetDefaultLogo = saResetDefaultLogo;
+  window.saSavePlatformSettings = saSavePlatformSettings;
   window.renderInstituteTable = renderInstituteTable;
   window.toggleSocTheme = toggleSocTheme;
 

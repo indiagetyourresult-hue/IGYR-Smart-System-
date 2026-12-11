@@ -42,17 +42,19 @@ SOC_MAX_FAILS = 3
 SOC_LOCK_SECONDS = 180
 
 
-def _sign_token(username: str, ttl_seconds: int = 86400) -> str:
+def _sign_token(username: str, ttl_seconds: int = 86400, scope: str = "soc") -> str:
     exp = int(time.time()) + ttl_seconds
-    payload = f"{username}:{exp}"
+    payload = f"{scope}:{username}:{exp}"
     sig = hmac.new(SOC_SESSION_SECRET.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
     return f"{payload}:{sig}"
 
 
-def _verify_token(token: str) -> bool:
-    if not token or token.count(":") != 2:
+def _verify_token(token: str, expected_scope: str = "soc") -> bool:
+    if not token or token.count(":") != 3:
         return False
-    username, exp_str, sig = token.split(":", 2)
+    scope, username, exp_str, sig = token.split(":", 3)
+    if scope != expected_scope:
+        return False
     try:
         if int(exp_str) < int(time.time()):
             return False
@@ -60,7 +62,7 @@ def _verify_token(token: str) -> bool:
         return False
     expected = hmac.new(
         SOC_SESSION_SECRET.encode("utf-8"),
-        f"{username}:{exp_str}".encode("utf-8"),
+        f"{scope}:{username}:{exp_str}".encode("utf-8"),
         hashlib.sha256,
     ).hexdigest()
     return hmac.compare_digest(sig, expected)
@@ -161,7 +163,7 @@ class SocRequestHandler(SimpleHTTPRequestHandler):
         self.send_header("Expires", "0")
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-SOC-Token")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-SOC-Token, X-SOC-Admin-Token")
         self.end_headers()
         self.wfile.write(body)
 
@@ -176,8 +178,17 @@ class SocRequestHandler(SimpleHTTPRequestHandler):
 
     def _require_auth(self) -> bool:
         token = (self.headers.get("X-SOC-Token") or "").strip()
-        if not _verify_token(token):
+        if not _verify_token(token, expected_scope="soc"):
             self._send_json({"ok": False, "error": "SOC authentication required."}, status=HTTPStatus.UNAUTHORIZED)
+            return False
+        return True
+
+    def _require_super_admin(self) -> bool:
+        if not self._require_auth():
+            return False
+        admin_token = (self.headers.get("X-SOC-Admin-Token") or "").strip()
+        if not _verify_token(admin_token, expected_scope="super_admin"):
+            self._send_json({"ok": False, "error": "Super Admin authentication required."}, status=HTTPStatus.UNAUTHORIZED)
             return False
         return True
 
@@ -225,7 +236,7 @@ class SocRequestHandler(SimpleHTTPRequestHandler):
         self.send_response(HTTPStatus.NO_CONTENT)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-SOC-Token")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-SOC-Token, X-SOC-Admin-Token")
         self.end_headers()
 
     def do_HEAD(self):
@@ -252,6 +263,16 @@ class SocRequestHandler(SimpleHTTPRequestHandler):
         if path in HEALTH_ROUTES:
             payload, status = self._build_health_payload()
             self._send_json(payload, status=status)
+            return
+
+        if path == "/api/soc/admin/overview":
+            if not self._require_super_admin():
+                return
+            try:
+                state = soc_db.get_super_admin_state()
+                self._send_json({"ok": True, **state})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
             return
 
         if path == "/api/soc/overview":
@@ -363,9 +384,9 @@ class SocRequestHandler(SimpleHTTPRequestHandler):
             if admin_user:
                 with SOC_LOGIN_LOCK:
                     ADMIN_RATE_LIMIT.pop(client_ip, None)
-                ticket = soc_db.create_admin_handoff_ticket(admin_user, actor_ip=client_ip, ttl_seconds=90)
-                redirect_url = f"{ACTIVE_MAIN_URL.rstrip('/')}/dashboard?soc_ticket={ticket}"
-                self._send_json({"ok": True, "user": admin_user, "redirect_url": redirect_url})
+                soc_db.log_event("SUPER_ADMIN_SOC_LOGIN", "INFO", client_ip, admin_user.get("id", "igyr"), "Super Admin panel unlocked inside SOC")
+                admin_token = _sign_token(admin_user["id"], scope="super_admin")
+                self._send_json({"ok": True, "user": admin_user, "admin_token": admin_token})
             else:
                 with SOC_LOGIN_LOCK:
                     entry = ADMIN_RATE_LIMIT.setdefault(client_ip, {"fails": 0, "locked_until": 0.0})
@@ -440,6 +461,54 @@ class SocRequestHandler(SimpleHTTPRequestHandler):
             soc_db.clear_security_logs(actor_ip=client_ip)
             self._send_json({"ok": True})
             return
+
+        # Super Admin Module Endpoints (hosted directly inside SOC; require both SOC + Super Admin tokens)
+        if path.startswith("/api/soc/admin/"):
+            if not self._require_super_admin():
+                return
+            try:
+                if path == "/api/soc/admin/institutes":
+                    inst = soc_db.admin_create_institute(
+                        name=str(body.get("name", "")),
+                        email=str(body.get("email", "")),
+                        loc=str(body.get("loc", "")),
+                        det=str(body.get("det", "")),
+                        actor_ip=client_ip,
+                    )
+                    self._send_json({"ok": True, "institute": inst})
+                    return
+
+                if path == "/api/soc/admin/institutes/reset-password":
+                    res_pw = soc_db.admin_reset_institute_password(
+                        inst_id=str(body.get("id", "")),
+                        new_pw=str(body.get("pw", "")),
+                        actor_ip=client_ip,
+                    )
+                    self._send_json({"ok": True, **res_pw})
+                    return
+
+                if path == "/api/soc/admin/institutes/delete":
+                    soc_db.admin_delete_institute(inst_id=str(body.get("id", "")), actor_ip=client_ip)
+                    self._send_json({"ok": True})
+                    return
+
+                if path == "/api/soc/admin/logo":
+                    saved = soc_db.admin_save_site_settings({"logo": str(body.get("logo", ""))}, actor_ip=client_ip)
+                    self._send_json({"ok": True, "settings": saved})
+                    return
+
+                if path == "/api/soc/admin/settings":
+                    allowed = ("about_text", "privacy_text", "policies_text", "social_instagram", "social_facebook", "social_linkedin")
+                    filtered = {k: str(body.get(k, "")) for k in allowed if k in body}
+                    saved = soc_db.admin_save_site_settings(filtered, actor_ip=client_ip)
+                    self._send_json({"ok": True, "settings": saved})
+                    return
+            except ValueError as ve:
+                self._send_json({"ok": False, "error": str(ve)}, status=HTTPStatus.BAD_REQUEST)
+                return
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
 
         self._send_json({"ok": False, "error": "Endpoint not found."}, status=HTTPStatus.NOT_FOUND)
 
